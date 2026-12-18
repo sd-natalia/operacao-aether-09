@@ -1,0 +1,189 @@
+name: Gerar Pacotes de Telemetria (Issues)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  gerar-issues:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Criar as 9 Issues de telemetria
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 - << 'EOF'
+          import json
+          import subprocess
+          import sys
+          import textwrap
+          import time
+
+          # Trava de seguranca para nao duplicar Issues nem desalinhar a numeracao (#1 a #9)
+          check = subprocess.run(
+              ["gh", "issue", "list", "--state", "all", "--limit", "1", "--json", "number"],
+              capture_output=True,
+              text=True,
+              check=True,
+          )
+          if json.loads(check.stdout or "[]"):
+              print("ERRO: Este repositorio ja possui Issues (abertas ou fechadas). Crie um repositorio limpo para garantir a numeracao #1 a #9.")
+              sys.exit(1)
+
+          issues = [
+              (
+                  "Canal 01 — Pacote com Leitura Invertida",
+                  """
+                  **Origem:** Buffer de memória do transponder primário  
+                  **Status:** Sinal corrompido (ordem dos bytes invertida)
+
+                  Decodifique a carga abaixo e salve **apenas a palavra resultante** em `telemetria/pacote-01.txt`:
+
+                  ```text
+                  MOCTAS
+                  ```
+
+                  - **Dica da Estação:** O buffer despejou a string de trás para frente.
+                  - **Protocolo:** Vincule esta Issue na sua Pull Request usando `closes #1`.
+                  """,
+              ),
+              (
+                  "Canal 02 — Telemetria com Deslocamento de Frequencia",
+                  """
+                  **Origem:** Antena de subida (Banda S)  
+                  **Status:** Sinal deslocado no alfabeto pelo atacante
+
+                  Decodifique a carga abaixo e salve **apenas a palavra resultante** em `telemetria/pacote-02.txt`:
+
+                  ```text
+                  XSOLQN
+                  ```
+
+                  - **Dica da Estação:** Cifra de César clássica (deslocamento +3).
+                  - **Protocolo:** Vincule esta Issue na sua Pull Request usando `closes #2`.
+                  """,
+              ),
+              (
+                  "Canal 03 — Sinalizador de Emergencia Rotacionado",
+                  """
+                  **Origem:** Módulo de localização orbital  
+                  **Status:** Mensagem ofuscada por rotação simples
+
+                  Decodifique a carga abaixo e salve **apenas a palavra resultante** em `telemetria/pacote-03.txt`:
+
+                  ```text
+                  ORNPBA
+                  ```
+
+                  - **Dica da Estação:** ROT13 (o alfabeto girado exatamente pela metade).
+                  - **Protocolo:** Vincule esta Issue na sua Pull Request usando `closes #3`.
+                  """,
+              ),
+              (
+                  "Canal 04 — Dump Hexadecimal do Receptor",
+                  """
+                  **Origem:** Registrador de telemetria da CPU de bordo  
+                  **Status:** Carga bruta capturada em bytes hexadecimais
+
+                  Decodifique a carga abaixo e salve **apenas a palavra resultante** em `telemetria/pacote-04.txt`:
+
+                  ```text
+                  53 49 47 4E 41 4C
+                  ```
+
+                  - **Dica da Estação:** Converta os pares hexadecimais para texto pela tabela ASCII.
+                  - **Protocolo:** Vincule esta Issue na sua Pull Request usando `closes #4`.
+                  """,
+              ),
+              (
+                  "Canal 05 — Cabecalho de Controle Web",
+                  """
+                  **Origem:** Gateway de telemetria HTTP da estação auxiliar  
+                  **Status:** Payload encapsulado para transporte em texto
+
+                  Decodifique a carga abaixo e salve **apenas a palavra resultante** em `telemetria/pacote-05.txt`:
+
+                  ```text
+                  VkVDVE9S
+                  ```
+
+                  - **Dica da Estação:** Codificação padrão usada em tokens e APIs (Base64).
+                  - **Protocolo:** Vincule esta Issue na sua Pull Request usando `closes #5`.
+                  """,
+              ),
+              (
+                  "Canal 06 — Fluxo Binario Bruto",
+                  """
+                  **Origem:** Barramento de instrumentação do satélite  
+                  **Status:** Pacote capturado diretamente em nível de bits
+
+                  Decodifique a carga abaixo e salve **apenas a palavra resultante** em `telemetria/pacote-06.txt`:
+
+                  ```text
+                  01010011 01000101 01001110 01010011 01001111 01010010
+                  ```
+
+                  - **Dica da Estação:** Blocos binários de 8 bits (tabela ASCII).
+                  - **Protocolo:** Vincule esta Issue na sua Pull Request usando `closes #6`.
+                  """,
+              ),
+              (
+                  "Canal 07 — Codigos Decimais da Estacao",
+                  """
+                  **Origem:** Log de diagnóstico de comunicação solo-órbita  
+                  **Status:** Caracteres gravados como inteiros decimais
+
+                  Decodifique a carga abaixo e salve **apenas a palavra resultante** em `telemetria/pacote-07.txt`:
+
+                  ```text
+                  71 82 79 85 78 68
+                  ```
+
+                  - **Dica da Estação:** Converta cada número decimal para o caractere correspondente na tabela ASCII.
+                  - **Protocolo:** Vincule esta Issue na sua Pull Request usando `closes #7`.
+                  """,
+              ),
+              (
+                  "Canal 08 — Pulsos de Radio na Banda de Emergencia",
+                  """
+                  **Origem:** Transmissor reserva de baixa potência  
+                  **Status:** Sinal recebido em pulsos curtos e longos
+
+                  Decodifique a carga abaixo e salve **apenas a palavra resultante** em `telemetria/pacote-08.txt`:
+
+                  ```text
+                  ... --- .-.. .- .-.
+                  ```
+
+                  - **Dica da Estação:** Código Morse Internacional.
+                  - **Protocolo:** Vincule esta Issue na sua Pull Request usando `closes #8`.
+                  """,
+              ),
+              (
+                  "Canal 09 — Escudo de Telemetria Espelhado",
+                  """
+                  **Origem:** Subsistema de proteção do painel de comando  
+                  **Status:** Alfabeto espelhado na camada de ofuscação
+
+                  Decodifique a carga abaixo e salve **apenas a palavra resultante** em `telemetria/pacote-09.txt`:
+
+                  ```text
+                  HSRVOW
+                  ```
+
+                  - **Dica da Estação:** Cifra Atbash (`A <-> Z`, `B <-> Y`, `C <-> X`...).
+                  - **Protocolo:** Vincule esta Issue na sua Pull Request usando `closes #9`.
+                  """,
+              ),
+          ]
+
+          for titulo, corpo in issues:
+              subprocess.run(
+                  ["gh", "issue", "create", "--title", titulo, "--body", textwrap.dedent(corpo).strip()],
+                  check=True,
+              )
+              time.sleep(1)
+          EOF

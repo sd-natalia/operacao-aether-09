@@ -1,0 +1,238 @@
+name: Controle de Voo - AETHER-09
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+concurrency:
+  group: controle-voo-aether-09
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  validar-telemetria:
+    if: github.event.pull_request.state == 'open'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Auditar patch, aprovar e integrar na main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          GABARITO: ${{ secrets.GABARITO }}
+          FLAG_FINAL: ${{ secrets.FLAG_FINAL }}
+        run: |
+          python3 - << 'EOF'
+          import base64
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import time
+
+          REPO = os.environ["REPO"]
+          BASE_REF = os.environ["BASE_REF"]
+          HEAD_REPO = os.environ["HEAD_REPO"]
+          HEAD_SHA = os.environ["HEAD_SHA"]
+          PR_NUMBER = os.environ["PR_NUMBER"]
+          PR_BODY = os.environ.get("PR_BODY") or ""
+          PR_AUTHOR = os.environ["PR_AUTHOR"]
+          FLAG_FINAL = os.environ.get("FLAG_FINAL") or "CTF{flag_nao_configurada_nos_secrets}"
+
+          gabarito = {}
+          for item in (os.environ.get("GABARITO") or "").split("|"):
+              if "=" in item:
+                  k, v = item.split("=", 1)
+                  gabarito[k.strip()] = v.strip().upper()
+
+          if not gabarito:
+              print("ERRO: Secret GABARITO nao configurado.")
+              sys.exit(1)
+
+          def run(args, check=True):
+              return subprocess.run(args, capture_output=True, text=True, check=check)
+
+          def gh_api(endpoint):
+              res = run(["gh", "api", endpoint], check=False)
+              if res.returncode != 0:
+                  return None
+              return json.loads(res.stdout)
+
+          def decodificar_texto(conteudo_b64):
+              raw = base64.b64decode(conteudo_b64)
+              if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
+                  txt = raw.decode("utf-16", errors="replace")
+              else:
+                  txt = raw.decode("utf-8-sig", errors="replace")
+              return txt.replace("\x00", "").strip().upper()
+
+          def rejeitar(mensagem):
+              corpo = f"**[CONTROLE DE VOO — AETHER-09]** @{PR_AUTHOR}, {mensagem}"
+              r = run(["gh", "pr", "review", PR_NUMBER, "--request-changes", "--body", corpo], check=False)
+              if r.returncode != 0:
+                  run(["gh", "pr", "comment", PR_NUMBER, "--body", corpo], check=False)
+              sys.exit(1)
+
+          # 0. Garantir que a PR aponta para a branch main
+          if BASE_REF != "main":
+              rejeitar(
+                  f"**ROTA DE UPLINK INCORRETA:** sua Pull Request está apontando para a branch `{BASE_REF}` em vez de `main`. "
+                  f"Clique em **Edit** no topo da PR, troque a branch base para `main` e salve."
+              )
+
+          # 1. Verificar se apenas 1 arquivo foi alterado na PR
+          files = gh_api(f"repos/{REPO}/pulls/{PR_NUMBER}/files") or []
+          if len(files) != 1:
+              nomes = ", ".join(f"`{f['filename']}`" for f in files) or "nenhum arquivo"
+              rejeitar(
+                  f"**ALERTA DE CONTAMINAÇÃO NO UPLINK:** seu patch deve alterar **exatamente 1 arquivo** "
+                  f"dentro de `telemetria/` (arquivos detectados: {nomes}). "
+                  f"Use `git status` para conferir o que está entrando no commit."
+              )
+
+          arquivo = files[0]
+          caminho = arquivo["filename"]
+          match = re.fullmatch(r"telemetria/pacote-(\d{2})\.txt", caminho)
+
+          if not match or match.group(1) not in gabarito or arquivo["status"] == "removed":
+              rejeitar(
+                  f"**CANAL INVÁLIDO:** o arquivo `{caminho}` não corresponde a um pacote de telemetria "
+                  f"reconhecido (`telemetria/pacote-01.txt` até `telemetria/pacote-{len(gabarito):02d}.txt`)."
+              )
+
+          num = match.group(1)
+          issue_num = int(num)
+
+          # 2. Verificar se o canal ja foi restaurado na main
+          existente = gh_api(f"repos/{REPO}/contents/{caminho}?ref=main")
+          if existente and "content" in existente:
+              if decodificar_texto(existente["content"]) == gabarito[num]:
+                  rejeitar(
+                      f"**CANAL JÁ RESTAURADO:** o pacote `{caminho}` já foi validado e integrado à `main` "
+                      f"por outro engenheiro da estação. Escolha uma Issue ainda aberta."
+                  )
+
+          # 3. Verificar vinculo com a Issue (closes / fixes / resolves SEM zero a esquerda)
+          commits = gh_api(f"repos/{REPO}/pulls/{PR_NUMBER}/commits") or []
+          mensagens_commits = "\n".join(c["commit"]["message"] for c in commits)
+          texto_total = f"{PR_BODY}\n{mensagens_commits}"
+
+          padrao_issue = rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#{issue_num}\b"
+          if not re.search(padrao_issue, texto_total, re.IGNORECASE):
+              padrao_zero = rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#0+{issue_num}\b"
+              if re.search(padrao_zero, texto_total, re.IGNORECASE):
+                  rejeitar(
+                      f"**FORMATO DE ISSUE INVÁLIDO:** você usou zero à esquerda (`#{num}`), mas o GitHub só vincula "
+                      f"e fecha a Issue se você escrever **`closes #{issue_num}`** (sem o zero). "
+                      f"Edite a descrição desta PR que o Controle de Voo reavalia automaticamente."
+                  )
+              rejeitar(
+                  f"**LOG DE INCIDENTE INCOMPLETO:** faltou vincular a Issue **#{issue_num}**. "
+                  f"Adicione `closes #{issue_num}` (ou `fixes #{issue_num}` / `resolves #{issue_num}`) na descrição desta PR. "
+                  f"Assim que você salvar a edição, o Controle de Voo reavalia automaticamente."
+              )
+
+          # 4. Validar o conteudo decodificado
+          dados_arquivo = gh_api(f"repos/{HEAD_REPO}/contents/{caminho}?ref={HEAD_SHA}")
+          if not dados_arquivo or "content" not in dados_arquivo:
+              rejeitar(f"não foi possível ler a carga útil de `{caminho}`. Envie o commit novamente.")
+
+          resposta_aluno = decodificar_texto(dados_arquivo["content"])
+          if resposta_aluno != gabarito[num]:
+              rejeitar(
+                  f"**FALHA DE CHECKSUM NO CANAL {num}:** o conteúdo de `{caminho}` não bate com a telemetria "
+                  f"esperada para a Issue **#{issue_num}**. Revise a dica, salve **apenas a palavra decodificada** "
+                  f"no arquivo e faça `git add`, `git commit` e `git push` na mesma branch."
+              )
+
+          # 5. Aprovar e executar merge automatico (com retentativa para aguardar propagacao da API)
+          run([
+              "gh", "pr", "review", PR_NUMBER,
+              "--approve",
+              "--body", f"**[CONTROLE DE VOO — AETHER-09]** Sinal do **Canal {num}** íntegro, @{PR_AUTHOR}! Iniciando merge automático na `main`..."
+          ], check=False)
+
+          merge = None
+          for tentativa in range(3):
+              time.sleep(2)
+              merge = run(["gh", "pr", "merge", PR_NUMBER, "--merge"], check=False)
+              if merge.returncode == 0:
+                  break
+
+          if merge.returncode != 0:
+              run([
+                  "gh", "pr", "comment", PR_NUMBER,
+                  "--body", (
+                      f"**[CONTROLE DE VOO — AETHER-09]** @{PR_AUTHOR}, o sinal está correto, mas houve colisão "
+                      f"no uplink (ou erro ao executar o merge). Tente rodar `git pull origin main`, resolver eventuais "
+                      f"conflitos e fazer `git push`.\n\n"
+                      f"Detalhes técnicos: `{merge.stderr.strip()}`"
+                  )
+              ], check=False)
+              sys.exit(1)
+
+          # 6. Contar canais restaurados na main e montar comentario da PR
+          time.sleep(2)
+          validos = 0
+          for k, esperado in gabarito.items():
+              arq_main = gh_api(f"repos/{REPO}/contents/telemetria/pacote-{k}.txt?ref=main")
+              if arq_main and "content" in arq_main:
+                  if decodificar_texto(arq_main["content"]) == esperado:
+                      validos += 1
+
+          total = len(gabarito)
+          barra = "█" * validos + "░" * (total - validos)
+          mensagem_pr = (
+              f"**Uplink concluído!** Canal `{num}` integrado à `main`.\n\n"
+              f"Status da retomada do **AETHER-09**: `[{barra}]` **{validos}/{total}** canais restaurados."
+          )
+
+          # 7. Se todos os canais forem restaurados, abrir a Issue final e incluir o link + Flag na PR
+          if validos == total:
+              lista = run(
+                  ["gh", "issue", "list", "--state", "all", "--limit", "100", "--json", "number,title,url"],
+                  check=False,
+              )
+              issues_existentes = json.loads(lista.stdout or "[]") if lista.returncode == 0 else []
+              issue_final = next((i for i in issues_existentes if "CONTROLE RESTAURADO" in i.get("title", "")), None)
+
+              if issue_final:
+                  url_issue_final = issue_final["url"]
+              else:
+                  corpo_final = (
+                      f"### TRANSMISSÃO DA ESTAÇÃO TERRESTRE — OPERAÇÃO CONCLUÍDA\n\n"
+                      f"Todos os **{total} pacotes de telemetria** foram decodificados, auditados via Pull Request e "
+                      f"integrados na branch `main`. O comando de *override* foi aceito e o satélite **AETHER-09** "
+                      f"voltou ao controle da equipe!\n\n"
+                      f"### Flag Final\n\n"
+                      f"```text\n{FLAG_FINAL}\n```\n\n"
+                      f"Para encerrar o procedimento na sua estação local e baixar os {total} pacotes restaurados pela turma:\n"
+                      f"```bash\ngit switch main\ngit pull\n```"
+                  )
+                  criada = run([
+                      "gh", "issue", "create",
+                      "--title", "CONTROLE RESTAURADO! Satélite AETHER-09 de volta à órbita segura",
+                      "--body", corpo_final
+                  ], check=True)
+                  url_issue_final = criada.stdout.strip()
+
+              mensagem_pr += (
+                  f"\n\n---\n\n"
+                  f"**OPERAÇÃO CONCLUÍDA!** Todos os canais foram restaurados e o controle do **AETHER-09** foi retomado.\n\n"
+                  f"- **Transmissão oficial:** {url_issue_final}\n"
+                  f"- **Flag Final:** `{FLAG_FINAL}`"
+              )
+
+          run(["gh", "pr", "comment", PR_NUMBER, "--body", mensagem_pr], check=False)
+          EOF

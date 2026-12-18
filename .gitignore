@@ -1,0 +1,12 @@
+# Arquivos temporarios e backups de editores no Linux (vim, nano, etc.)
+*.swp
+*.swo
+*.save
+*~
+.vscode/
+.idea/
+
+# Arquivos sensiveis (boas praticas de seguranca)
+.env
+*.key
+*.pem
